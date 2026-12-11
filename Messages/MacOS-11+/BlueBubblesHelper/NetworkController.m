@@ -36,6 +36,8 @@ os_log_t logger;
 #pragma mark - Public methods
 
 #define CLAMP(x, low, high) (MAX(low, MIN(x, high)))
+// Includes LF (and optional CR). Matches the server helper receive limit.
+static const NSUInteger MaxHelperFrameBytes = 16 * 1024 * 1024;
 
 - (void)connect {
     // we need to get the port to open the server on (to allow multiple users to use the bundle)
@@ -55,7 +57,7 @@ os_log_t logger;
     }
     
     // initiate the 1st read request in anticipation
-    [asyncSocket readDataWithTimeout:(-1) tag:(1)];
+    [asyncSocket readDataToData:[GCDAsyncSocket LFData] withTimeout:-1 maxLength:MaxHelperFrameBytes tag:1];
 }
 
 - (void)sendMessage:(NSDictionary*)data {
@@ -83,15 +85,18 @@ os_log_t logger;
         @"event": @"ping",
         @"message": @"Helper Connected!",
         @"process": [[NSBundle mainBundle] bundleIdentifier],
+        @"editMentionsVersion": @1,
     };
     [self sendMessage:message];
 }
 
 - (void)socket:(GCDAsyncSocket*)sock didReadData:(NSData*)data withTag:(long)tag {
+    if (sock != asyncSocket) return;
+    // Queue the next complete line on this connection before dispatching this one.
+    [sock readDataToData:[GCDAsyncSocket LFData] withTimeout:-1 maxLength:MaxHelperFrameBytes tag:1];
     NSString* str = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (str == nil) return;
     os_log(logger, "Received data from server:\r\n%{public}@\r\nwith tag: %{public}ld", str, tag);
-    // initiate a new read request for the next data item
-    [asyncSocket readDataWithTimeout:(-1) tag:(1)];
     // send the data to the handler
     [[BlueBubblesHelper sharedInstance] handleMessage:self message:str];
 }

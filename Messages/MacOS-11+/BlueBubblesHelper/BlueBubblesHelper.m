@@ -339,7 +339,14 @@ NSMutableArray* vettedAliases;
     } else if ([event isEqualToString:@"send-message"] || [event isEqualToString:@"send-reaction"]) {
         [BlueBubblesHelper sendMessage:(data) transfers:nil attributedString:nil transaction:(transaction)];
     // If the server tells us to edit a message
-    } else if ([event isEqualToString:@"edit-message"]) {
+    } else if ([event isEqualToString:@"edit-message"] || [event isEqualToString:@"edit-message-with-mentions-v1"]) {
+        BOOL withMentions = [event isEqualToString:@"edit-message-with-mentions-v1"];
+        void (^rejectMentionEdit)(NSString *) = ^(NSString *reason) {
+            if (withMentions && transaction != nil) {
+                [[NetworkController sharedInstance] sendMessage:@{@"transactionId": transaction, @"error": reason}];
+            }
+        };
+        if (withMentions && transaction == nil) return;
         IMChat *chat = [BlueBubblesHelper getChat: data[@"chatGuid"] :transaction];
 
         if (chat == nil) {
@@ -348,13 +355,51 @@ NSMutableArray* vettedAliases;
 
         [BlueBubblesHelper getMessageItem:(chat) :(data[@"messageGuid"]) completionBlock:^(IMMessage *message) {
             if (message == nil) {
+                rejectMentionEdit(@"Message not found for mention edit");
                 DLog("BLUEBUBBLESHELPER: Edit failed - message is nil");
                 return;
             }
 
+            if (withMentions && (![data[@"editedMessage"] isKindOfClass:[NSString class]] ||
+                                 ![data[@"backwardsCompatibilityMessage"] isKindOfClass:[NSString class]] ||
+                                 ![data[@"partIndex"] isKindOfClass:[NSNumber class]] ||
+                                 [data[@"partIndex"] longLongValue] < 0)) {
+                rejectMentionEdit(@"Invalid mention edit payload");
+                return;
+            }
             NSMutableAttributedString *editedString = [[NSMutableAttributedString alloc] initWithString: data[@"editedMessage"]];
             NSMutableAttributedString *bcString = [[NSMutableAttributedString alloc] initWithString: data[@"backwardsCompatibilityMessage"]];
             NSInteger partIndex = [data[@"partIndex"] integerValue];
+
+            if (withMentions) {
+                NSArray *ranges = data[@"mentionRanges"];
+                if (![ranges isKindOfClass:[NSArray class]] || ranges.count == 0) {
+                    rejectMentionEdit(@"Missing mention ranges");
+                    return;
+                }
+                [editedString addAttribute:@"__kIMMessagePartAttributeName" value:@(partIndex)
+                                      range:NSMakeRange(0, editedString.length)];
+                // The server checks UTF-16 boundaries and sorts ranges. Recheck shape and bounds
+                // here before touching Messages so malformed packets cannot degrade to plain edits.
+                NSUInteger previousEnd = 0;
+                for (id entry in ranges) {
+                    NSDictionary *range = [entry isKindOfClass:[NSDictionary class]] ? entry : nil;
+                    NSNumber *location = range[@"location"], *length = range[@"length"];
+                    NSString *mention = range[@"mention"];
+                    if (![location isKindOfClass:[NSNumber class]] || ![length isKindOfClass:[NSNumber class]] ||
+                        ![mention isKindOfClass:[NSString class]] || !mention.length) {
+                        rejectMentionEdit(@"Invalid mention range");
+                        return;
+                    }
+                    NSUInteger start = location.unsignedIntegerValue, count = length.unsignedIntegerValue;
+                    if (start < previousEnd || start > editedString.length || count == 0 || count > editedString.length - start) {
+                        rejectMentionEdit(@"Invalid mention bounds");
+                        return;
+                    }
+                    [editedString addAttribute:@"__kIMMentionConfirmedMention" value:mention range:NSMakeRange(start, count)];
+                    previousEnd = start + count;
+                }
+            }
 
             @try {
                 IMMessageItem *messageItem = (IMMessageItem *)message._imMessageItem;
@@ -375,14 +420,21 @@ NSMutableArray* vettedAliases;
                     [chat editMessage:(message) atPartIndex:(partIndex) withNewPartText:(editedString) backwardCompatabilityText:(bcString)];
                     DLog("BLUEBUBBLESHELPER: Edit succeeded with editMessage");
                 } else {
+                    rejectMentionEdit(@"No Messages edit selector is available");
                     DLog("BLUEBUBBLESHELPER: No edit selector found");
+                    return;
+                }
+                if (withMentions) {
+                    [[NetworkController sharedInstance] sendMessage:@{@"transactionId": transaction,
+                                                                      @"data": @{@"editMentionsVersion": @1}}];
                 }
             } @catch (NSException *e) {
+                rejectMentionEdit(@"Messages rejected the mention edit selector call");
                 DLog("BLUEBUBBLESHELPER: Edit message exception: %@", e);
             }
         }];
 
-        if (transaction != nil) {
+        if (!withMentions && transaction != nil) {
             [[NetworkController sharedInstance] sendMessage: @{@"transactionId": transaction}];
         }
     // If the server tells us to unsend a message
