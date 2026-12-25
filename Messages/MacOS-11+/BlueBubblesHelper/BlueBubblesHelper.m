@@ -1027,6 +1027,47 @@ NSMutableArray* vettedAliases;
                 chat = [registry chatForIMHandle:(handle)];
             }
         }
+
+        if (chat == nil && [data[@"createGroup"] isKindOfClass:[NSNumber class]]
+            && [data[@"createGroup"] boolValue]
+            && [guid isKindOfClass:[NSString class]] && [guid hasPrefix:@"new-group;-;"]
+            && [participants isKindOfClass:[NSArray class]] && [participants count] > 1
+            && [service isKindOfClass:[NSString class]]
+            && ([service isEqualToString:@"iMessage"] || [service isEqualToString:@"SMS"])) {
+            NSMutableArray<IMHandle*> *handles = [[NSMutableArray alloc] init];
+            NSMutableSet<NSString*> *uniqueParticipants = [[NSMutableSet alloc] init];
+            NSCharacterSet *whitespace = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+            for (id participant in participants) {
+                if (![participant isKindOfClass:[NSString class]]) {
+                    [handles removeAllObjects];
+                    [uniqueParticipants removeAllObjects];
+                    break;
+                }
+                NSString *normalizedParticipant = [participant stringByTrimmingCharactersInSet:whitespace];
+                NSString *participantKey = [normalizedParticipant lowercaseString];
+                if ([normalizedParticipant length] == 0 || [uniqueParticipants containsObject:participantKey]) {
+                    [handles removeAllObjects];
+                    [uniqueParticipants removeAllObjects];
+                    break;
+                }
+                [uniqueParticipants addObject:participantKey];
+                IMHandle *handle;
+                if ([service isEqualToString:@"iMessage"]) {
+                    handle = [[[IMAccountController sharedInstance] activeIMessageAccount] imHandleWithID:normalizedParticipant];
+                } else {
+                    handle = [[[IMAccountController sharedInstance] activeSMSAccount] imHandleWithID:normalizedParticipant];
+                }
+                if (handle == nil) {
+                    [handles removeAllObjects];
+                    [uniqueParticipants removeAllObjects];
+                    break;
+                }
+                [handles addObject:handle];
+            }
+            if ([uniqueParticipants count] > 1 && [handles count] == [uniqueParticipants count]) {
+                chat = [registry chatForIMHandles:handles];
+            }
+        }
     } @catch (NSException *exception) {
         DLog("BLUEBUBBLESHELPER: Chat fallback lookup failed: %{public}@", exception.reason);
         chat = nil;
