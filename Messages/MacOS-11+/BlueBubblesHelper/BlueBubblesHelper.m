@@ -54,6 +54,7 @@
 #import "FMLHandle.h"
 #import "FMLLocation.h"
 #import "FMFSessionDataManager.h"
+#import "BBNativeOrderProbe.inc"
 
 #import "CKConversation.h"
 
@@ -122,6 +123,7 @@ NSMutableArray* vettedAliases;
         dispatch_after(popTime, dispatch_get_main_queue(), ^(void){
             DLog("BLUEBUBBLESHELPER: Initializing Connection...");
             [plugin initializeNetworkController];
+            BBRunNativeOrderProbe();
             
 //            NSArray* aliases = @[@"tanay@neotia.in", @"zshames2@icloud.com", @"bluebubblesapp@gmail.com", @"hijoelj@gmail.com"];
 //            CKConversation* convo = [CKConversation conversationForAddresses:aliases allowRetargeting:TRUE candidateConversation:nil];

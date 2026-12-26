@@ -353,8 +353,6 @@
 				A62991C829720FAC00B7E663 /* Sources */,
 				A62991C929720FAC00B7E663 /* Frameworks */,
 				A6490A0D29846973002B0E1D /* Resources */,
-				A65C21A62A9AAAE600D6FB7F /* Copy Files */,
-				A6490A0F29846A3A002B0E1D /* Run Script */,
 			);
 			buildRules = (
 			);
