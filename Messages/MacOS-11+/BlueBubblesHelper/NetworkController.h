@@ -14,6 +14,9 @@
 
 @interface NetworkController : NSObject<GCDAsyncSocketDelegate> {
     GCDAsyncSocket *asyncSocket;
+    BOOL connectionWanted;
+    BOOL reconnectScheduled;
+    NSUInteger connectionGeneration;
 }
 
 // Singleton instance

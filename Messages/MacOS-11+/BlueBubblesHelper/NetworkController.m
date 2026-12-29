@@ -40,6 +40,10 @@ os_log_t logger;
 static const NSUInteger MaxHelperFrameBytes = 16 * 1024 * 1024;
 
 - (void)connect {
+    connectionWanted = YES;
+    if (asyncSocket != nil) return;
+    connectionGeneration++;
+    reconnectScheduled = NO;
     // we need to get the port to open the server on (to allow multiple users to use the bundle)
     // we'll base this off the users uid (a unique id for each user, starting from 501)
     // we'll subtract 501 to get an id starting at 0, incremented for each user
@@ -54,6 +58,8 @@ static const NSUInteger MaxHelperFrameBytes = 16 * 1024 * 1024;
     if (![asyncSocket connectToHost:@"localhost" onPort:port error:&err]) {
         // If there was an error, it's likely something like "already connected" or "no delegate set"
         os_log_error(logger, "Failed to connect to socket! %@", err);
+        [self socketDidDisconnect:asyncSocket withError:err];
+        return;
     }
     
     // initiate the 1st read request in anticipation
@@ -79,6 +85,7 @@ static const NSUInteger MaxHelperFrameBytes = 16 * 1024 * 1024;
 #pragma mark - Socket state change handlers
 
 - (void)socket:(GCDAsyncSocket*)sock didConnectToHost:(NSString*)host port:(UInt16)port {
+    if (!connectionWanted || sock != asyncSocket) return;
     os_log(logger, "Helper socket connected on port:%{public}hu", port);
     
     NSDictionary *message = @{
@@ -91,7 +98,7 @@ static const NSUInteger MaxHelperFrameBytes = 16 * 1024 * 1024;
 }
 
 - (void)socket:(GCDAsyncSocket*)sock didReadData:(NSData*)data withTag:(long)tag {
-    if (sock != asyncSocket) return;
+    if (!connectionWanted || sock != asyncSocket) return;
     // Queue the next complete line on this connection before dispatching this one.
     [sock readDataToData:[GCDAsyncSocket LFData] withTimeout:-1 maxLength:MaxHelperFrameBytes tag:1];
     NSString* str = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
@@ -102,10 +109,15 @@ static const NSUInteger MaxHelperFrameBytes = 16 * 1024 * 1024;
 }
 
 - (void)socketDidDisconnect:(GCDAsyncSocket *)sock withError:(NSError *)err {
-    os_log_error(logger, "Disconnected from server, attempting to reconnect in 5 seconds...\r\n(%{public}@)", err);
-    double delayInSeconds = 5.0;
-    dispatch_time_t popTime = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delayInSeconds * NSEC_PER_SEC));
-    dispatch_after(popTime, dispatch_get_main_queue(), ^(void){
+    if (!connectionWanted || sock == nil || sock != asyncSocket) return;
+    [sock setDelegate:nil];
+    asyncSocket = nil;
+    if (reconnectScheduled) return;
+    reconnectScheduled = YES;
+    const NSUInteger generation = connectionGeneration;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (!connectionWanted || connectionGeneration != generation || !reconnectScheduled) return;
+        reconnectScheduled = NO;
         [self connect];
     });
 }
